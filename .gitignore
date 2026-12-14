@@ -31,4 +31,5 @@ captures/
 
 # Internal docs and local tooling (never publish)
 *.md
+!/README.md
 justfile
