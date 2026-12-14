@@ -1,0 +1,305 @@
+name: Private Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      client_ref:
+        description: 'torrclient-rs ref (tag, branch or SHA)'
+        required: true
+        default: 'main'
+      torrserver_ref:
+        description: 'torrserver-rs ref used to build the Android SDK'
+        required: true
+        default: 'main'
+      tag:
+        description: 'Public release tag to publish (e.g. v0.1.0)'
+        required: true
+      publish:
+        description: 'Publish artifacts to the public torrclient-rs GitHub Release'
+        type: boolean
+        default: false
+
+concurrency:
+  group: private-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  GRADLE_OPTS: -Dorg.gradle.daemon=false
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CLIENT_REPO: ${{ vars.CLIENT_REPO || 'Fartmaster14/torrclient-rs' }}
+  SERVER_REPO: ${{ vars.SERVER_REPO || 'Fartmaster14/torrserver-rs' }}
+
+jobs:
+  release:
+    name: Build Rust SDK + signed APKs (private)
+    # Private infrastructure: set PRIVATE_RUNNER_LABELS in the private repo, e.g. ["self-hosted","linux","x64"].
+    runs-on: ${{ fromJSON(vars.PRIVATE_RUNNER_LABELS || '["self-hosted","linux","x64"]') }}
+    timeout-minutes: 180
+    steps:
+      - name: Checkout torrclient-rs (public source)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.CLIENT_REPO || 'Fartmaster14/torrclient-rs' }}
+          ref: ${{ inputs.client_ref }}
+          path: client
+          fetch-depth: 0
+
+      - name: Checkout torrserver-rs (public source)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.SERVER_REPO || 'Fartmaster14/torrserver-rs' }}
+          ref: ${{ inputs.torrserver_ref }}
+          path: server
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server -> target
+          key: android-sdk
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: server/web-ui/package-lock.json
+
+      - uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r27d
+          add-to-path: false
+
+      - name: Export NDK environment
+        run: |
+          echo "ANDROID_NDK_HOME=${{ steps.setup-ndk.outputs.ndk-path }}" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=${{ steps.setup-ndk.outputs.ndk-path }}" >> "$GITHUB_ENV"
+          echo "NDK_HOME=${{ steps.setup-ndk.outputs.ndk-path }}" >> "$GITHUB_ENV"
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Build torrserver-rs Web UI
+        working-directory: server/web-ui
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build libtorrserver_core.so (arm64-v8a, armeabi-v7a)
+        working-directory: server
+        env:
+          RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
+        run: |
+          cargo ndk \
+            -t arm64-v8a \
+            -t armeabi-v7a \
+            -P 24 \
+            -o dist/android/jniLibs \
+            build -p torrserver-android --lib --profile android-release --locked
+
+      - name: Verify 16 KB ELF alignment
+        working-directory: server
+        run: |
+          READELF="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          SO="dist/android/jniLibs/arm64-v8a/libtorrserver_core.so"
+          "$READELF" -l "$SO"
+          "$READELF" -l "$SO" | awk '
+            /^[[:space:]]*LOAD[[:space:]]/ {
+              if ($NF != "0x4000") { print "Unaligned LOAD segment: " $0; exit 1 }
+            }
+          '
+          echo "arm64-v8a: all LOAD segments are 16 KB aligned"
+
+      - name: Generate UniFFI Kotlin bindings
+        working-directory: server
+        run: |
+          mkdir -p dist/android/kotlin
+          RLIB="target/aarch64-linux-android/android-release/libtorrserver_core.rlib"
+          SO="dist/android/jniLibs/arm64-v8a/libtorrserver_core.so"
+          LIB="$RLIB"
+          [ -f "$LIB" ] || LIB="$SO"
+          cargo run -p torrserver-android --bin uniffi-bindgen --locked -- \
+            generate --library "$LIB" --language kotlin --out-dir dist/android/kotlin
+
+      - name: Normalize generated Kotlin
+        working-directory: server
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+          for path in pathlib.Path("dist/android/kotlin").rglob("*.kt"):
+              text = path.read_text(encoding="utf-8")
+              fixed = re.sub(r'(FfiConverterCallbackInterface<[^>]+>\(\))\s+(fun\s+)', '\\1\r\n\r\n\\2', text)
+              if fixed != text:
+                  path.write_bytes(fixed.encode("utf-8"))
+          PY
+
+      - name: Verify Kotlin API surface
+        working-directory: server
+        run: |
+          KT="dist/android/kotlin/uniffi/torrserver_core/torrserver_core.kt"
+          test -f "$KT"
+          for sym in startServer stopServer isServerRunning getServerVersion FfiServerConfig ServerLifecycleCallback; do
+            grep -q "$sym" "$KT" || { echo "Missing $sym in $KT"; exit 1; }
+          done
+
+      - name: Write metadata.json
+        working-directory: server
+        run: |
+          python3 - <<'PY'
+          import datetime, hashlib, json, pathlib, re, subprocess
+          root = pathlib.Path(".")
+          out = root / "dist" / "android"
+          jni = out / "jniLibs"
+          abis = sorted(p.name for p in jni.iterdir() if p.is_dir())
+          sha = {abi: hashlib.sha256((jni / abi / "libtorrserver_core.so").read_bytes()).hexdigest() for abi in abis}
+          manifest = (root / "crates" / "torrserver-android" / "Cargo.toml").read_text(encoding="utf-8")
+          version = re.search(r'^version\s*=\s*"([^"]+)"', manifest, re.M).group(1)
+          commit = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], text=True).strip()
+          metadata = {
+              "version": version,
+              "git_commit": commit,
+              "profile": "android-release",
+              "api_level": 24,
+              "page_size_bytes": 16384,
+              "abis": abis,
+              "sha256": sha,
+              "built_at_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+          }
+          (out / "metadata.json").write_text(json.dumps(metadata, indent=4) + "\n", encoding="utf-8")
+          PY
+
+      - name: Package Android SDK
+        working-directory: server
+        run: |
+          cd dist/android
+          zip -r ../torrserver-android-sdk.zip jniLibs kotlin metadata.json
+          ls -l ../torrserver-android-sdk.zip
+
+      - name: Validate signing secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=0
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing repository secret: $name"
+              missing=1
+            fi
+          done
+          exit $missing
+
+      - name: Decode signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/torrclient-release.keystore"
+          echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/torrclient-release.keystore" >> "$GITHUB_ENV"
+
+      - name: Build signed release APKs
+        working-directory: client
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          SDK_DIR: ${{ github.workspace }}/server/dist/android
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          VERSION="${RELEASE_TAG#v}"
+          VERSION_CODE=$(( GITHUB_RUN_NUMBER * 10 + GITHUB_RUN_ATTEMPT ))
+          ASSET_BASE="https://github.com/${CLIENT_REPO}/releases/download/${RELEASE_TAG}"
+          chmod +x gradlew
+          ./gradlew \
+            :app:assembleRelease :app:verifyAppNoForbiddenNativeLibs \
+            :server-app:assembleRelease :server-app:verifyApkNativeLibs :server-app:packageServerDist \
+            -PuseRustCore=true \
+            "-PtorrserverSdkDir=$SDK_DIR" \
+            "-PappVersionName=$VERSION" \
+            "-PappVersionCode=$VERSION_CODE" \
+            "-PserverManifestUrl=$ASSET_BASE/server-manifest.json" \
+            "-PmanifestBaseUrl=$ASSET_BASE"
+
+      - name: Stage artifacts
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          VERSION="${RELEASE_TAG#v}"
+          mkdir -p dist
+          cp client/app/build/outputs/apk/release/*.apk "dist/torrclient-rs-${VERSION}.apk"
+          cp client/server-app/build/outputs/server-dist/*.apk dist/
+          cp client/server-app/build/outputs/server-dist/server-manifest.json dist/
+          cp server/dist/torrserver-android-sdk.zip dist/
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: torrclient-rs-${{ inputs.tag }}
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release (public client repo)
+        if: inputs.publish
+        uses: actions/github-script@v7
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        with:
+          github-token: ${{ secrets.RELEASE_TOKEN }}
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+            const [owner, repo] = process.env.CLIENT_REPO.split('/');
+            const tag = process.env.RELEASE_TAG;
+            const version = tag.replace(/^v/, '');
+
+            let release;
+            try {
+              const res = await github.rest.repos.getReleaseByTag({ owner, repo, tag });
+              release = res.data;
+              core.info(`Using existing release ${tag} (id ${release.id})`);
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              const res = await github.rest.repos.createRelease({
+                owner, repo,
+                tag_name: tag,
+                name: `torrclient-rs ${version}`,
+                generate_release_notes: true,
+                prerelease: version.includes('-'),
+              });
+              release = res.data;
+              core.info(`Created release ${tag} (id ${release.id})`);
+            }
+
+            for (const name of fs.readdirSync('dist')) {
+              const existing = (release.assets || []).find((asset) => asset.name === name);
+              if (existing) {
+                await github.rest.repos.deleteReleaseAsset({ owner, repo, asset_id: existing.id });
+                core.info(`Deleted existing asset ${name}`);
+              }
+              const data = fs.readFileSync(path.join('dist', name));
+              await github.rest.repos.uploadReleaseAsset({
+                owner, repo,
+                release_id: release.id,
+                name,
+                data,
+                headers: { 'content-type': 'application/octet-stream', 'content-length': data.length },
+              });
+              core.info(`Uploaded ${name} (${data.length} bytes)`);
+            }

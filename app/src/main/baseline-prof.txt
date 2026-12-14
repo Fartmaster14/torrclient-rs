@@ -1,0 +1,4 @@
+Lcom/torrclient/rs/App;
+HSPLcom/torrclient/rs/ui/**;->**(**)**
+HSPLcom/torrclient/rs/data/**;->**(**)**
+HSPLcom/torrclient/rs/core/**;->**(**)**

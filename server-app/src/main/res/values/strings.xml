@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TorrServer</string>
+    <string name="server_notification_channel_name">Локальный TorrServer</string>
+    <string name="server_notification_title">TorrServer запущен</string>
+    <string name="server_notification_text">Локальное ядро активно на порту %1$d</string>
+    <string name="server_notification_stop">Остановить</string>
+    <string name="server_status_running">Запущен</string>
+    <string name="server_status_stopped">Остановлен</string>
+    <string name="server_action_start">Запустить сервер</string>
+    <string name="server_action_stop">Остановить сервер</string>
+    <string name="server_autostart_label">Автозапуск при загрузке устройства</string>
+    <string name="server_root_keep_alive_label">Root-удержание в памяти (su)</string>
+    <string name="keep_alive_battery_exempt">Оптимизация батареи: Отключена</string>
+    <string name="keep_alive_battery_restricted">Оптимизация батареи: Ограничено</string>
+    <string name="keep_alive_battery_unavailable">Настройки батареи недоступны на этой прошивке</string>
+    <string name="keep_alive_battery_tv_hint">Откройте Спецдоступ → Энергосбережение, включите Root-удержание или выдайте через adb</string>
+    <string name="keep_alive_accessibility_on">Служба спецвозможностей: Вкл</string>
+    <string name="keep_alive_accessibility_off">Служба спецвозможностей: Выкл</string>
+    <string name="keep_alive_accessibility_unavailable">Экран спецвозможностей недоступен на этой прошивке</string>
+    <string name="keep_alive_accessibility_label">Удержание TorrServer в фоне</string>
+    <string name="keep_alive_accessibility_description">Удерживает локальный TorrServer от выгрузки системой (0% нагрузки CPU, без доступа к экрану).</string>
+</resources>

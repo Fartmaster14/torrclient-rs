@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TorrClient</string>
+    <string name="server_notification_channel_name">Локальный TorrServer</string>
+    <string name="server_notification_title">TorrServer запущен</string>
+    <string name="server_notification_text">Локальное ядро активно на порту %1$d</string>
+    <string name="server_notification_stop">Остановить</string>
+</resources>
