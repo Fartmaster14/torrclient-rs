@@ -169,7 +169,7 @@ just assemble-release
 
 ## Благодарности
 
-- **[torrserver-rs](https://github.com/Fartmaster14/torrserver-rs)** и **[YouROK / TorrServer](https://github.com/YouROK/TorrServer)** —
+- **[YouROK / TorrServe](https://github.com/YouROK/TorrServe)** —
   серверная часть, HTTP API и идея экосистемы.
 - **[rqbit (`librqbit`)](https://github.com/ikatson/rqbit)** — BitTorrent-движок, лежащий в основе сервера.
 - Авторам открытых библиотек: Jetpack Compose, AndroidX, OkHttp, Room, Coil, Kotlinx.
