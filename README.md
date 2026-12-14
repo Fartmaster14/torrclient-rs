@@ -162,14 +162,15 @@ just assemble-release
 [Releases](https://github.com/Fartmaster14/torrclient-rs/releases).
 
 Сборка релизов выполняется в приватном репозитории-оркестраторе: публичные исходники
-клонируются, SDK `torrserver-rs` и подписанные APK собираются на self-hosted runner,
-а в публичный релиз попадают только готовые артефакты и `SHA256SUMS.txt`.
+клонируются, SDK `torrserver-rs` и подписанные APK собираются в приватном
+репозитории-оркестраторе, а в публичный релиз попадают только готовые артефакты
+и `SHA256SUMS.txt`.
 
 ---
 
 ## Благодарности
 
-- **[YouROK / TorrServe](https://github.com/YouROK/TorrServe)** —
- HTTP API и идея экосистемы.
+- **[torrserver-rs](https://github.com/Fartmaster14/torrserver-rs)** и **[YouROK / TorrServer](https://github.com/YouROK/TorrServer)** —
+  серверная часть, HTTP API и идея экосистемы.
 - **[rqbit (`librqbit`)](https://github.com/ikatson/rqbit)** — BitTorrent-движок, лежащий в основе сервера.
 - Авторам открытых библиотек: Jetpack Compose, AndroidX, OkHttp, Room, Coil, Kotlinx.

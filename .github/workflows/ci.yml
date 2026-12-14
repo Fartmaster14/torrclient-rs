@@ -19,11 +19,9 @@ env:
 jobs:
   check:
     name: Unit tests & debug APKs (stub core)
-    # Private build by default. Override with the CI_RUNNER_LABELS repository variable,
-    # e.g. ["self-hosted","windows","x64"] or ["ubuntu-latest"].
-    # Never run untrusted fork PRs on a self-hosted runner.
+    # GitHub-hosted by default. Override with CI_RUNNER_LABELS, e.g. ["self-hosted","linux","x64"].
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["self-hosted","linux","x64"]') }}
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -49,7 +47,7 @@ jobs:
     name: torrserver-rs SDK integration (public release artifact)
     needs: check
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["self-hosted","linux","x64"]') }}
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
