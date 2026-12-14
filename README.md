@@ -170,6 +170,6 @@ just assemble-release
 ## Благодарности
 
 - **[YouROK / TorrServe](https://github.com/YouROK/TorrServe)** —
-  серверная часть, HTTP API и идея экосистемы.
+ HTTP API и идея экосистемы.
 - **[rqbit (`librqbit`)](https://github.com/ikatson/rqbit)** — BitTorrent-движок, лежащий в основе сервера.
 - Авторам открытых библиотек: Jetpack Compose, AndroidX, OkHttp, Room, Coil, Kotlinx.
