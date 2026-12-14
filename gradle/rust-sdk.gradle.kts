@@ -172,7 +172,11 @@ if (useRustCore) {
 val resolvedAbis: List<String> = when {
     !useRustCore -> emptyList()
     requestedAbis.isNotEmpty() -> requestedAbis
-    else -> discoveredAbis
+    discoveredAbis.isNotEmpty() -> discoveredAbis
+    // The archive is fetched later in this invocation: keep ABI filters non-empty so the
+    // JNA AAR cannot leak foreign ABIs into the APK. validateRustAndroidSdk re-checks the SDK.
+    useReleaseSdk -> listOf("arm64-v8a", "armeabi-v7a")
+    else -> emptyList()
 }
 
 extra["useRustCore"] = useRustCore
